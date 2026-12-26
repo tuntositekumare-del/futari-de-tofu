@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ふたりで豆腐</title>
+<meta name="description" content="お盆の端をひとつずつ持って、豆腐を冷蔵庫まで運ぶだけの二人用ゲーム">
+<meta property="og:title" content="ふたりで豆腐"><meta property="og:description" content="お盆の反対側を持ってください。">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+<style>
+:root{color-scheme:light;--ink:#2c1238;--sky:#ff7a45;--pop:#ffe14d}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#ff7a45;color:var(--ink);font:500 16px/1.55 "Zen Kaku Gothic New","Hiragino Sans",sans-serif;overflow:hidden}
+#stage{position:relative;height:100%;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+h1,h2{font-family:"Dela Gothic One","Hiragino Sans",sans-serif;font-weight:400;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,8vw,52px)}h2{font-size:28px}
+p{margin:0}
+.panel{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:#fffaf0;border-radius:18px;padding:18px 20px;display:grid;gap:12px;box-shadow:0 6px 0 var(--ink)}
+#head{position:absolute;top:18px;left:20px;right:76px;pointer-events:none}
+#head p{font-weight:700;margin-top:6px}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit;min-height:46px;border-radius:12px;border:2px solid var(--ink)}
+button{background:#fff;font-weight:900;padding:6px 14px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:active{transform:translateY(2px)}
+button.main{background:var(--pop);font-size:18px}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #1663c7;outline-offset:2px}
+input{width:100%;padding:6px 12px;font-size:16px;background:#fff}
+label{font-weight:700}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.note{font-size:14px}
+#mute{position:absolute;top:14px;right:14px;font-size:14px;padding:4px 10px}
+#shouts{position:absolute;left:0;right:0;bottom:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px;pointer-events:none}
+#shouts button{pointer-events:auto;font-size:14px}
+#verdict{background:var(--ink);color:#fff;border-radius:12px;padding:14px 16px;display:grid;gap:6px}
+#verdict b{color:var(--pop);font-size:20px;line-height:1.35}
+.bar{display:grid;grid-template-columns:7em 1fr 3.4em;gap:8px;align-items:center;font-weight:700;font-size:14px}
+.bar span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar div{height:16px;background:#eadfce;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:#d62f2f}
+</style></head><body>
+<div id="stage">
+<canvas id="c" aria-label="お盆に載せた豆腐を二人で運ぶゲーム画面"></canvas>
+<div id="head"><h1>ふたりで豆腐</h1><p>お盆の端をひとつずつ持って、冷蔵庫まで運ぶだけ。</p></div>
+<button id="mute">音を消す</button>
+<div id="shouts" hidden></div>
+<section class="panel" id="title">
+  <div><label for="name">なまえ（8文字まで）</label><input id="name" maxlength="8" autocomplete="off" placeholder="例：左の人"></div>
+  <button class="main" id="remote">部屋を作る</button>
+  <button id="solo">この端末で両端を持つ</button>
+  <p class="note">押すと上がる、離すと下がる。操作はそれだけ。二人のときは画面のどこか、またはスペースキー。この端末だけの場合は画面の左右、または F と J。</p>
+</section>
+<section class="panel" id="wait" hidden>
+  <h2>相方を待っています</h2>
+  <p id="waitmsg" role="status"></p>
+  <div id="invite"><label for="link">相方に送るリンク</label><input id="link" readonly>
+  <div class="row" style="margin-top:10px"><button class="main" id="share">送る</button><button id="copylink">リンクをコピー</button></div></div>
+  <button id="cancel">やめる</button>
+</section>
+<section class="panel" id="end" hidden>
+  <h2 id="etitle"></h2><p id="etext"></p>
+  <div id="bars"></div>
+  <div id="verdict"><span id="reason"></span><b id="penalty"></b></div>
+  <div class="row"><button class="main" id="again">もう一回</button><button id="copy">結果をコピー</button></div>
+  <button id="home">タイトルへ</button>
+</section>
+</div>
+<script src="peerjs.min.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
+const PX=110,HALF=130,YMIN=125,YMAX=475,INK='#2c1238';
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),num=(v,d=0)=>Number.isFinite(v)?v:d;
+const rng=s=>()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const cleanName=(n,d)=>(typeof n==='string'?n.trim().slice(0,8):'')||d;
+
+/* ---- コース：同じ seed なら両方の端末で同じ内容になる ---- */
+const SIGNS=['頭上注意','足元注意','豆腐注意','見るな','特になし','工事予定'];
+const EVENTS={
+ rev:['操作が逆になりました','ご了承ください'],
+ moon:['重力の支払いが遅れています','ふわふわします'],
+ cat:['猫が乗りました','降りる気はありません'],
+ ad:['広告です','大事なところで失礼します'],
+ big:['豆腐が育ちました','意味はありません'],
+ dark:['停電しました','電気代は払ってください'],
+ none:['何も起きませんでした','お知らせは以上です'],
+ flip:['画面を逆さにしました','端末は回さないでください']};
+function course(seed){
+  const r=rng(seed),obs=[],ev=[],k=Object.keys(EVENTS);
+  for(let x=9;x<124;x+=6+r()*2.5){const top=r()<.5;
+    obs.push({x,w:.8,top,y:top?200+r()*75:400-r()*70,s:Math.floor(r()*6)})}
+  for(let i=k.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[k[i],k[j]]=[k[j],k[i]]}
+  k.push('rev','ad','big');
+  k.forEach((n,i)=>ev.push({n,x:6+i*11.5,side:r()<.5?-1:1}));
+  return{obs,ev};
+}
+const activeEv=G=>G.c.ev.find(e=>G.d>=e.x&&G.d<e.x+8);
+const limits=(G,sx)=>{let lo=YMIN,hi=YMAX,hit=null;const m=G.d+sx/PX;
+  for(const o of G.c.obs)if(Math.abs(o.x-m)<o.w/2+.05){hit=o;if(o.top)lo=o.y+8;else hi=o.y-8}
+  return{lo,hi,hit}};
+
+/* ---- 状態 ---- */
+const REASONS=['の持ち方に、愛が感じられませんでした。','の「大丈夫」が、大丈夫ではありませんでした。','が一瞬、夕飯のことを考えていました。','の腕が、必要以上に伸びていました。','が豆腐の気持ちに寄り添えていませんでした。','は悪くないのですが、目立っていました。'];
+const PEN=['相手を3回ほめる','次に会ったら肩もみ5分','今日いちばんの変顔を送る','アイスをおごる','次の30秒を敬語で過ごす','相手の好きなところを1つ言う','冷蔵庫の中身を実況する'];
+let mode='demo',G=null,me='L',partner=null,lastG='',room=null,myShout={n:0,i:0},theirN=0,netAt=0,netSeq=-1,seq=0,lostAt=0,sentAt=0,mutedS=false;
+let bubbles={L:null,R:null},toast=null,held={L:false,R:false},lastEv=null,result=null,shake=0;
+const newGame=(seed,id,names)=>({id,seed,c:course(seed),names,d:0,cd:3.2,yL:430,yR:430,vL:0,vR:0,p:0,vp:0,lives:3,ft:0,fs:0,glue:1.5,goal:100,gx:100,flee:0,hits:{},kicks:0,bl:{L:0,R:0},done:null,wob:0,t:0});
+
+/* ---- 音 ---- */
+let ac=null,beat=0,beatT=0;
+const audio=()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume().catch(()=>{})}catch(e){}};
+function tone(f,d=.12,type='square',v=.05,to=f){if(!ac||mutedS||ac.state!=='running')return;const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,to),t+d);a.gain.setValueAtTime(v,t);a.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(a).connect(ac.destination);o.start(t);o.stop(t+d)}
+const TUNE=[262,0,330,0,392,392,330,0,294,0,349,0,440,415,392,0];
+function music(dt){beatT-=dt;if(beatT<=0){beatT=.17;const f=TUNE[beat++%16];if(f)tone(beat%32>29?f*1.06:f,.13,'triangle',.05)}}
+
+/* ---- 物理 ---- */
+function stepEnd(G,s,h,dt){const e=activeEv(G),n=e&&e.n;if(n==='rev')h=!h;
+  const k=n==='moon'?.45:1,y='y'+s,v='v'+s,l=limits(G,s==='L'?-HALF:HALF);
+  G[v]=(G[v]+(h?-1050:820)*k*dt)*Math.exp(-2*dt);G[y]+=G[v]*dt;
+  if(G[y]<l.lo){G[y]=l.lo;G[v]=Math.max(0,G[v])}if(G[y]>l.hi){G[y]=l.hi;G[v]=Math.min(0,G[v])}}
+function drop(G,side){G.ft=1.5;G.fs=side;G.lives--;G.bl[side<0?'L':'R']+=2}
+function stepHost(G,dt){
+  G.t+=dt;
+  if(G.cd>0){G.cd-=dt;return}
+  if(G.ft>0){G.ft-=dt;if(G.ft<=0){if(G.lives<=0)return finish(G,false);G.p=0;G.vp=0;G.glue=1.8}return}
+  G.d+=1.5*dt;
+  const e=activeEv(G),n=e&&e.n,a=Math.atan2(G.yR-G.yL,HALF*2);
+  if(G.glue>0)G.glue-=dt;else{
+    G.vp+=(Math.sin(a)*760+(n==='cat'?e.side*55:0))*dt;G.vp*=Math.exp(-1.1*dt);G.p+=G.vp*dt}
+  for(const s of['L','R']){const l=limits(G,s==='L'?-HALF:HALF),i=l.hit&&G.c.obs.indexOf(l.hit)+s;
+    if(i&&!G.hits[i]&&(l.hit.top?G['y'+s]<=l.lo+2:G['y'+s]>=l.hi-2)){G.hits[i]=1;G.kicks++;G.bl[s]++;if(G.glue<=0)G.vp+=(s==='L'?1:-1)*95}}
+  if(Math.abs(G.p)>HALF+6)return drop(G,Math.sign(G.p));
+  if(G.d>G.goal-3&&G.flee<2)G.goal+=[20,7][G.flee++];
+  if(G.d>=G.goal)finish(G,true)}
+function finish(G,clear){const{L,R}=G.bl,w=L===R?(Math.random()<.5?'L':'R'):L>R?'L':'R',pick=n=>Math.floor(Math.random()*n);
+  const hi=61+pick(38),lo=40+pick(20);
+  G.done={clear,d:Math.min(G.d,G.goal),w,a:w==='L'?hi:lo,b:w==='L'?lo:hi,r:pick(REASONS.length),q:pick(PEN.length)}}
+
+/* ---- 進行 ---- */
+function show(id){for(const i of['title','wait','end'])$(i).hidden=i!==id;$('head').hidden=id!=='title';$('shouts').hidden=!(id===null&&(mode==='host'||mode==='guest'))}
+function begin(m,game){mode=m;G=game;held={L:false,R:false};bubbles={L:null,R:null};toast=null;lastEv=null;result=null;seen={k:0,l:3,f:0,c:9};document.activeElement&&document.activeElement.blur();show(null)}
+let seen={k:0,l:3,f:0,c:9};
+const say=(a,b)=>toast={a,b,t:2.6};
+function effects(){ // host と guest で同じ演出を出す
+  const e=activeEv(G);if(e&&e!==lastEv){lastEv=e;say(...EVENTS[e.n]);tone(660,.1);setTimeout(()=>tone(520,.18),110)}
+  if(G.kicks>seen.k){seen.k=G.kicks;shake=.25;tone(110,.2,'sawtooth',.09,50)}
+  if(G.lives<seen.l){seen.l=G.lives;tone(500,.5,'sine',.12,60)}
+  if(G.flee>seen.f){seen.f=G.flee;say('冷蔵庫が逃げました',G.flee>1?'これで最後です、たぶん':'よくあることです');tone(300,.4,'square',.05,1200)}
+  const c=Math.ceil(G.cd);if(c!==seen.c&&G.cd>0){seen.c=c;tone(c>0?440:880,.1)}}
+function finale(){const r=G.done;result=r;lastG=G.id;mode='over';pub({busy:null,S:null,h:null});
+  const nm=G.names,d=r.d.toFixed(1);
+  $('etitle').textContent=r.clear?'到着しました':r.gone?'相方が帰りました':d+'mで豆腐終了';
+  $('etext').textContent=r.clear?'冷蔵庫はいっぱいでした。豆腐は入りません。おつかれさまでした。':r.gone?'豆腐だけが残されました。':r.d<20?'まだ玄関です。':r.d<60?'豆腐は土に還りました。':r.d<95?'惜しくはないです。':'冷蔵庫が逃げなければ勝っていました。';
+  const bars=[[nm.L,r.a],[nm.R,r.b]].map(([n,v])=>{const o=document.createElement('div');o.className='bar';const s=document.createElement('span'),b=document.createElement('div'),i=document.createElement('i'),t=document.createElement('span');s.textContent=n;i.style.width=v+'%';t.textContent=v+'%';b.append(i);o.append(s,b,t);return o});
+  const h=document.createElement('p');h.className='note';h.textContent='責任の割合（合計は気にしないでください）';
+  $('bars').replaceChildren(h,...bars);$('bars').hidden=$('verdict').hidden=!!r.gone;
+  $('reason').textContent=nm[r.w]+REASONS[r.r];$('penalty').textContent='判決：'+nm[r.w]+'は'+PEN[r.q];
+  $('copy').textContent='結果をコピー';$('copy').hidden=!!r.gone;show('end');[392,330,262,196].forEach((f,i)=>setTimeout(()=>tone(f,.25,'triangle',.08),i*180))}
+function toDemo(){mode='demo';partner=null;G=newGame(7,'demo',{L:'',R:''});G.cd=0;pub({sit:null,busy:null,S:null,h:null});show('title')}
+
+/* ---- 通信：全部 presence（最新の状態だけを送る） ---- */
+const pub=o=>{if(room)room.presence(o).catch(()=>{})};
+const nick=()=>cleanName($('name').value,'名無し');
+function pair(){ // 待機中の人のうち peer 名が最小の人がホスト
+  if(!room||mode!=='wait')return;const ps=room.peers();
+  for(const p of ps){const S=p.presence.S,my=ps.find(x=>x.sameTab);
+    if(S&&my&&S.r===my.peer&&S.id!==lastG&&!S.done&&Number.isInteger(S.seed)){partner=p.peer;me='R';netSeq=-1;netAt=performance.now();theirN=p.presence.sh?.n||0;
+      begin('guest',newGame(S.seed,String(S.id),{L:cleanName(p.presence.name,'左の人'),R:nick()}));pub({sit:null,busy:1});return}}
+  const w=ps.filter(p=>p.kind==='viewer'&&p.presence.sit&&!p.presence.busy).sort((a,b)=>a.peer<b.peer?-1:1);
+  if(w.length>1&&w[0].sameTab){partner=w[1].peer;me='L';netSeq=-1;netAt=performance.now();theirN=w[1].presence.sh?.n||0;
+    const seed=Math.floor(Math.random()*1e9);begin('host',newGame(seed,w[0].peer+seed,{L:nick(),R:cleanName(w[1].presence.name,'右の人')}));pub({sit:null,busy:1})}}
+const gone=(p,now)=>!p||p.presence.sit&&now-netAt>2500; // 相方が読み込み直したときも離脱あつかい
+function net(now){
+  if(mode!=='host'&&mode!=='guest')return true;
+  const p=room.peers().find(x=>x.peer===partner);
+  if(gone(p,now)){lostAt=lostAt||now;if(!p?now-lostAt>4000:true){G.done={gone:1,d:G.d};finale();return false}}
+  else{lostAt=0;const q=p.presence;
+    if(q.sh&&q.sh.n>theirN){theirN=q.sh.n;bubble(me==='L'?'R':'L',q.sh.i)}
+    if(mode==='host'&&q.h&&q.h.id===G.id){if(q.h.n!==netSeq){netSeq=q.h.n;netAt=now}G.tR=clamp(num(q.h.y,430),YMIN,YMAX)}
+    if(mode==='guest'&&q.S&&q.S.id===G.id){const S=q.S;if(S.n!==netSeq){netSeq=S.n;netAt=now}
+      G.td=num(S.d);G.tp=num(S.p);G.tL=clamp(num(S.y,430),YMIN,YMAX);
+      for(const k of['cd','ft','fs','lives','goal','flee','kicks'])G[k]=num(S[k],G[k]);
+      if(S.done&&typeof S.done==='object'){const r=S.done,ix=(v,a)=>clamp(Math.floor(num(v)),0,a.length-1);
+        G.done={clear:!!r.clear,d:num(r.d),w:r.w==='L'?'L':'R',a:clamp(num(r.a),0,99),b:clamp(num(r.b),0,99),r:ix(r.r,REASONS),q:ix(r.q,PEN)}}}}
+  return true}
+function send(now){if(now-sentAt<33)return;sentAt=now;seq++;
+  if(mode==='host'){const{id,seed,d,p,cd,ft,fs,lives,goal,flee,kicks}=G;pub({S:{n:seq,r:partner,id,seed,y:G.yL,d,p,cd,ft,fs,lives,goal,flee,kicks,done:G.done}})}
+  if(mode==='guest')pub({h:{n:seq,id:G.id,y:G.yR}})}
+const SHOUT=['ごめん','そっちのせい','ナイス','ちゃんと持って','（無言）'];
+const bubble=(s,i)=>{if(SHOUT[i]){bubbles[s]={x:SHOUT[i],t:1.8};tone(s==='L'?600:450,.08)}};
+SHOUT.forEach((x,i)=>{const b=document.createElement('button');b.textContent=x;b.tabIndex=-1;b.onclick=()=>{b.blur();myShout={n:Date.now(),i};pub({sh:myShout});bubble(me,i)};$('shouts').append(b)});
+
+/* ---- 入力 ---- */
+const touches=new Map(),keys=new Set();
+function inputs(){const v=[...touches.values()];
+  if(mode==='solo'){held.L=v.includes('L')||keys.has('KeyF')||keys.has('ArrowLeft');held.R=v.includes('R')||keys.has('KeyJ')||keys.has('ArrowRight')}
+  else held[me]=v.length>0||keys.size>0}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();audio();touches.set(e.pointerId,e.clientX-cv.getBoundingClientRect().left<cv.clientWidth/2?'L':'R');try{cv.setPointerCapture(e.pointerId)}catch(x){}});
+for(const t of['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(t,e=>touches.delete(e.pointerId));
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+const playing=()=>mode==='solo'||mode==='host'||mode==='guest';
+addEventListener('keydown',e=>{if(playing()&&['Space','KeyF','KeyJ','ArrowLeft','ArrowRight','ArrowUp'].includes(e.code)){e.preventDefault();keys.add(e.code)}});
+addEventListener('keyup',e=>keys.delete(e.code));
+addEventListener('blur',()=>{keys.clear();touches.clear()});
+
+$('solo').onclick=()=>{audio();startSolo()};
+function startSolo(){pub({sit:null});const n=nick();begin('solo',newGame(Math.floor(Math.random()*1e9),'solo',{L:n==='名無し'?'左手':n+'の左手',R:n==='名無し'?'右手':n+'の右手'}))}
+let was='solo';
+function startWait(){was='remote';mode='wait';partner=null;lostAt=0;pub({name:nick(),sit:1,busy:null,S:null,h:null});show('wait');waitText();pair()}
+$('remote').onclick=()=>{audio();if(!room)room=openRoom(joinCode||newCode(),!joinCode);startWait()};
+const leave=()=>{was='solo';toDemo();if(room){room.close();room=null}};$('cancel').onclick=leave;$('home').onclick=leave;
+$('again').onclick=()=>{audio();if(was==='remote'&&room)startWait();else startSolo()};
+$('solo').addEventListener('click',()=>was='solo');
+$('mute').onclick=e=>{mutedS=!mutedS;e.currentTarget.textContent=mutedS?'音を出す':'音を消す';e.currentTarget.blur()};
+$('copy').onclick=async()=>{const r=result,n=G.names,t=`ふたりで豆腐：${r.d.toFixed(1)}m${r.clear?'（到着、ただし冷蔵庫は満杯）':'で終了'}\n${n.L} ${r.a}% / ${n.R} ${r.b}%\n${$('penalty').textContent}`;
+  try{await navigator.clipboard.writeText(t);$('copy').textContent='コピーしました'}catch(e){$('copy').textContent='コピーできませんでした'}};
+try{$('name').value=localStorage.getItem('tofu-name')||''}catch(e){}
+$('name').oninput=()=>{try{localStorage.setItem('tofu-name',$('name').value)}catch(e){}};
+
+/* ---- 絵 ---- */
+const box=(x,y,w,h,r,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()};
+const ell=(x,y,a,b,c)=>{g.fillStyle=c;g.beginPath();g.ellipse(x,y,a,b,0,0,7);g.fill()};
+const line=(c,w,...p)=>{g.strokeStyle=c;g.lineWidth=w;g.lineCap=g.lineJoin='round';g.beginPath();p.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.stroke()};
+const F='"Dela Gothic One","Hiragino Sans",sans-serif';
+const txt=(s,x,y,z,c,al='center',max)=>{g.font=z+'px '+F;g.textAlign=al;g.textBaseline='middle';g.fillStyle=c;max?g.fillText(s,x,y,max):g.fillText(s,x,y)};
+function person(x,hy,s,t){const L=s==='L',c=L?'#1663c7':'#d62f2f',d=L?'#0f4690':'#9e1f28',b=Math.sin(t*9)*3,k=L?1:-1;
+  const sw=calm?0:Math.sin(t*9+(L?0:1.5))*13;
+  line(INK,13,[x-10,520],[x-10+sw,566]);line(INK,13,[x+10,520],[x+10-sw,566]);
+  box(x-27,436+b,54,92,16,c);box(x-27+(L?0:36),436+b,18,92,9,d);
+  for(const o of[-22,22])line('#ffd2ae',11,[x+o,452+b],[x+o*1.3,(hy+452)/2],[x+o*.5,hy+6]);
+  // 顔
+  ell(x,402+b,33,35,'#ffd2ae');g.fillStyle=INK;g.beginPath();
+  if(L){g.ellipse(x,390+b,35,26,0,Math.PI,0);g.fill()}else{g.ellipse(x,392+b,38,32,0,Math.PI,0);g.fill();box(x-38,388+b,13,42,6,INK);box(x+25,388+b,13,42,6,INK)}
+  const near=G&&Math.abs(G.p)>75||G&&G.ft>0;
+  ell(x-11+k*3,404+b,near?6:3.5,near?7:4,near?'#fff':INK);ell(x+11+k*3,404+b,near?6:3.5,near?7:4,near?'#fff':INK);
+  if(near){ell(x-11+k*3,404+b,2.5,2.5,INK);ell(x+11+k*3,404+b,2.5,2.5,INK);ell(x+k*3,421+b,6,8,'#7a1f2b')}else line(INK,3,[x-5+k*3,420+b],[x+6+k*3,420+b]);
+  if(G.names[s])txt(G.names[s],x,582,20,'#fff','center',150)}
+function tofu(x,y,a,z,w){g.save();g.translate(x,y);g.rotate(a);const s=56*z,h=42*z,q=calm?0:Math.sin(w)*4*z;
+  g.fillStyle='#fffdf4';g.beginPath();g.moveTo(-s/2,0);g.lineTo(-s/2+q,-h);g.lineTo(s/2+q,-h);g.lineTo(s/2,0);g.fill();
+  g.fillStyle='#e6d9c4';g.beginPath();g.moveTo(s/2-12*z,0);g.lineTo(s/2-12*z+q,-h);g.lineTo(s/2+q,-h);g.lineTo(s/2,0);g.fill();
+  ell(-14*z+q*.5,-h*.52,2.6*z,3.4*z,INK);ell(6*z+q*.5,-h*.52,2.6*z,3.4*z,INK);line(INK,2*z,[-7*z+q*.4,-h*.33],[-1*z+q*.4,-h*.33]);g.restore()}
+function cat(x,y,a){g.save();g.translate(x,y);g.rotate(a);ell(0,-20,24,20,INK);ell(-4,-42,16,14,INK);g.fillStyle=INK;g.beginPath();g.moveTo(-19,-46);g.lineTo(-16,-64);g.lineTo(-6,-54);g.lineTo(0,-54);g.lineTo(9,-64);g.lineTo(11,-46);g.fill();ell(-10,-43,3,4,'#ffe14d');ell(2,-43,3,4,'#ffe14d');line(INK,7,[20,-14],[36,-22],[34,-44]);g.restore()}
+function obstacle(o,x,y0){const w=o.w*PX;
+  if(o.top){line('#7a2f2a',5,[x-w*.32,y0],[x-w*.32,o.y-80]);line('#7a2f2a',5,[x+w*.32,y0],[x+w*.32,o.y-80]);
+    box(x-w/2,o.y-96,w,96,8,INK);box(x-w/2+5,o.y-91,w-10,86,5,'#ffe14d');txt(SIGNS[o.s].slice(0,2),x,o.y-65,28,INK,'center',w-16);txt(SIGNS[o.s].slice(2),x,o.y-32,28,INK,'center',w-16)}
+  else if(o.s%2){box(x-w/2+8,o.y+34,w-16,566-o.y-34,6,'#c9252b');box(x+w/2-26,o.y+34,18,566-o.y-34,6,'#96181f');
+    g.fillStyle='#c9252b';g.beginPath();g.ellipse(x,o.y+36,w/2,36,0,Math.PI,0);g.fill();box(x-26,o.y+58,46,9,4,INK);txt('〒',x-4,o.y+96,30,'#fff')}
+  else{box(x-w/2+10,o.y+58,w-20,508-o.y,22,'#f3c98b');box(x-w/2+10,o.y+88,w-20,22,0,'#c9252b');box(x-w/2+10,o.y+122,w-20,12,0,'#1663c7');ell(x,o.y+38,w/2,38,'#ffe2b8');
+    g.fillStyle=INK;g.beginPath();g.ellipse(x,o.y+28,w*.42,28,0,Math.PI,0);g.fill();line(INK,3,[x-20,o.y+42],[x-10,o.y+42]);line(INK,3,[x+10,o.y+42],[x+20,o.y+42]);ell(x,o.y+56,3,2,'#c9252b')}}
+function fridge(x,t,run){const y=run?-Math.abs(Math.sin(t*16))*14:0;if(run){line(INK,10,[x-26,560+y],[x-36,574]);line(INK,10,[x+26,560+y],[x+38,574])}
+  box(x-52,330+y,104,232,10,'#eef4f2');box(x+30,330+y,22,232,10,'#c3d3d2');box(x-52,410+y,104,5,0,'#8fa5a6');box(x-42,362+y,7,34,3,INK);box(x-42,430+y,7,60,3,INK);
+  ell(x-12,452+y,4,5,INK);ell(x+14,452+y,4,5,INK);line(INK,3,[x-4,468+y],[x+6,468+y]);txt('ゴール',x,304+y,26,'#fff')}
+
+let vw=0,vh=0,sc=1,top0=0;
+function size(){const r=Math.min(devicePixelRatio||1,2),w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;
+  if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r)}
+  const phone=h>w*1.15;sc=Math.min(w/520,h/(phone?760:700));vw=w/sc;vh=h/sc;
+  top0=mode==='demo'||mode==='wait'||mode==='over'?(h<620?20:Math.max(60,(vh-600)*.3)):Math.max(0,(vh-600)*(phone?.5:.12));g.setTransform(sc*r,0,0,sc*r,0,0)}
+function draw(t){size();const cx=vw/2,G_=G,e=activeEv(G),n=mode==='demo'?null:e&&e.n,X=m=>cx+(m-G_.d)*PX;
+  g.save();if(shake>0&&!calm)g.translate(Math.sin(t*90)*shake*24,0);
+  if(n==='flip'&&!calm&&playing()){g.translate(vw,vh);g.rotate(Math.PI)}
+  g.fillStyle='#ff7a45';g.fillRect(-40,-20,vw+80,vh+40);
+  g.translate(0,top0);
+  ell(cx+vw*.22,250,150,150,'#ffc94f');
+  for(const[sp,y,h,c,w]of[[.12,450,150,'#f0563c',420],[.3,510,110,'#b93a4d',300]]){const o=(G.d*PX*sp)%w;for(let x=-o-w;x<vw+w;x+=w)ell(x+w/2,y+h*.35,w*.68,h,c)}
+  g.fillStyle='#5a2354';g.fillRect(-40,560,vw+80,vh+60);g.fillStyle='#7c3466';g.fillRect(-40,560,vw+80,8);
+  const o0=(G.d*PX)%160;for(let x=-o0-160;x<vw+160;x+=160)box(x,600,70,7,3,'#7c3466');
+  for(const o of G.c.obs){const x=X(o.x);if(x>-80&&x<vw+80)obstacle(o,x,-top0-20)}
+  if(mode!=='demo')fridge(X(G.gx),t,Math.abs(G.gx-G.goal)>.2);
+  const xl=cx-HALF,xr=cx+HALF,a=Math.atan2(G.yR-G.yL,HALF*2);
+  person(xl,G.yL,'L',t);person(xr,G.yR,'R',t+.4);
+  line(INK,16,[xl-22,G.yL-22*Math.tan(a)],[xr+22,G.yR+22*Math.tan(a)]);line('#a8482f',9,[xl-20,G.yL-20*Math.tan(a)],[xr+20,G.yR+20*Math.tan(a)]);
+  const by=(G.yL+G.yR)/2,z=n==='big'?2.1:1;
+  if(n==='cat'){const q=e.side*108;cat(cx+q,by+q*Math.tan(a)-7,a)}
+  if(G.ft>0){const u=1.5-G.ft,y=by+G.fs*HALF*Math.tan(a)-10+u*u*1500;
+    if(y<556)tofu(cx+G.fs*(HALF+34+u*60),y,u*6*G.fs,z,t*20);
+    else{const x=cx+G.fs*(HALF+62);ell(x,562,48,9,'#fffdf4');ell(x-44,556,8,6,'#fffdf4');ell(x+46,552,7,7,'#fffdf4');txt('あ',cx,180,90,'#fff')}}
+  else tofu(cx+G.p,by+G.p*Math.tan(a)-7,a,z,t*8+G.p*.1);
+  for(const s of['L','R']){const b=bubbles[s];if(b){g.font='24px '+F;const w=g.measureText(b.x).width+28,x=clamp(s==='L'?xl-20:xr+20,w/2+8,vw-w/2-8);box(x-w/2,506,w,44,14,'#fff');txt(b.x,x,529,24,INK)}}
+  if(n==='dark'){g.fillStyle='#1b0a24';g.beginPath();g.rect(-40,-top0-40,vw+80,vh+80);g.arc(cx+G.p,by-10,115,0,7,true);g.fill('evenodd')}
+  if(n==='ad'){const l=e.x+8-G.d;box(cx-150,205,300,190,8,'#fff');box(cx-150,205,300,34,8,'#1663c7');txt('広告',cx-138,223,19,'#fff','left');txt('あと'+Math.ceil(9-l)+'秒',cx+138,223,19,'#fff','right');txt('豆腐、余っていませんか',cx,280,23,INK);txt('高く買いません',cx,318,31,'#d62f2f');txt('※残り時間は増えます',cx,366,18,INK)}
+  g.restore();
+  if(playing()){const hx=vw<560?14:22;txt(G.d.toFixed(1)+'m',hx,34,38,'#fff','left');
+    for(let i=0;i<3;i++){g.globalAlpha=i<G.lives?1:.25;tofu(hx+18+i*42,94,0,.55,0);g.globalAlpha=1}
+    txt('冷蔵庫まで '+Math.max(0,G.goal-G.d).toFixed(0)+'m',hx,120,20,INK,'left');
+    if(G.cd>0){txt(Math.ceil(G.cd)>3?'3':String(Math.ceil(G.cd)),cx,top0+190,120,'#fff');txt(mode==='solo'?'左右とも持ってください':'あなたは'+(me==='L'?'左の青い人':'右の赤い人'),cx,top0+285,26,INK)}
+    if(toast){const y=top0+155;box(cx-235,y-10,470,86,14,INK);txt(toast.a,cx,y+20,28,'#ffe14d','center',440);txt(toast.b,cx,y+54,20,'#fff','center',440)}
+    if(waiting){box(cx-190,top0+300,380,56,12,INK);txt('相方の電波を待っています',cx,top0+328,24,'#fff')}}}
+
+/* ---- ループ ---- */
+let last=performance.now(),waiting=false;
+function bot(G){const w=250+Math.sin(G.t*.8)*18;let y=w;for(const x of[-HALF,0,HALF]){for(const o of G.c.obs)if(Math.abs(o.x-G.d-x/PX)<1.5)y=o.top?Math.max(w,o.y+70):Math.min(w,o.y-70)}
+  for(const s of['L','R']){const yy=y+(s==='L'?1:-1)*(G.p*.35+G.vp*.25);held[s]=G['y'+s]+G['v'+s]*.18>yy}}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;const t=now/1000;
+  try{
+  if(net(now)&&mode!=='over'){
+    if(mode==='demo'||mode==='wait'){bot(G);stepEnd(G,'L',held.L,dt);stepEnd(G,'R',held.R,dt);G.t+=0;stepHost(G,dt);if(G.d>90||G.done||G.ft>0){G=newGame(7,'demo',{L:'',R:''});G.cd=0}}
+    else{inputs();waiting=mode!=='solo'&&now-netAt>1500;
+      const stop=waiting||G.cd>0;
+      if(mode==='guest'){const k=1-Math.exp(-14*dt);if(G.td!==undefined){G.d=Math.abs(G.td-G.d)>2?G.td:G.d+(waiting||G.cd>0||G.ft>0?0:1.5*dt)+(G.td-G.d)*k*.4;G.p+=(G.tp-G.p)*k;G.yL+=(G.tL-G.yL)*k}
+        if(!stop)stepEnd(G,'R',held.R,dt)}
+      else if(!waiting){if(!stop)stepEnd(G,'L',held.L,dt);
+        if(mode==='solo'){if(!stop)stepEnd(G,'R',held.R,dt)}else if(G.tR!==undefined)G.yR+=(G.tR-G.yR)*(1-Math.exp(-18*dt));
+        if(!G.done)stepHost(G,dt)}
+      G.gx+=(G.goal-G.gx)*(1-Math.exp(-2.5*dt));effects();if(G.cd<=0&&!waiting)music(dt);
+      if(mode==='host'||mode==='guest')send(now);
+      if(G.done){if(mode!=='host')finale();else if((G.dt=(G.dt||0)+dt)>.7)finale()} // 相方へ結果が届くまで少し待つ
+    }}
+  if(toast&&(toast.t-=dt)<=0)toast=null;shake=Math.max(0,shake-dt);
+  for(const s of['L','R'])if(bubbles[s]&&(bubbles[s].t-=dt)<=0)bubbles[s]=null;
+  draw(t);
+  }catch(err){console.error(err)}
+  requestAnimationFrame(frame)}
+toDemo();requestAnimationFrame(frame);
+
+/* ---- 通信路：ブラウザ同士を直接つなぐ。部屋を作った側が 'a'、招待された側が 'b' ---- */
+const PEER_OPTS={};
+const codeOf=h=>/^#[a-z0-9]{12}$/.test(h)?h.slice(1):'';
+let joinCode=codeOf(location.hash);
+const newCode=()=>[...crypto.getRandomValues(new Uint8Array(12))].map(v=>'abcdefghijkmnpqrstuvwxyz23456789'[v%32]||'z').join('');
+// openExternalBrowser=1 は、LINE の中ではなく普段のブラウザで開かせる指定
+const linkOf=c=>location.origin+location.pathname+'?openExternalBrowser=1#'+c;
+let status='';
+function waitText(){const on=room&&room.linked();$('invite').hidden=!room||!room.host||on;if(room&&room.host)$('link').value=linkOf(room.code);
+  $('waitmsg').textContent=on?'つながっています。相方がボタンを押すと、勝手に始まります。':status||(room&&room.host?'このリンクを相方に送ってください。開いてボタンを押すと、勝手に始まります。この画面は閉じないでください。':'部屋を探しています。')}
+const setStatus=t=>{status=t;waitText()};
+function openRoom(code,host){
+  const me_=host?'a':'b',other=host?'b':'a',id='tofu-'+code;let peer=null,conn=null,mine={},them=null,heard=0,closed=false,tries=0,timer=0;
+  const list=()=>[{peer:me_,kind:'viewer',sameTab:true,presence:mine},...(them?[{peer:other,kind:'viewer',sameTab:false,presence:them}]:[])];
+  const send=()=>{if(conn&&conn.open&&!((conn.dataChannel||{}).bufferedAmount>20000))try{conn.send(mine)}catch(e){}};
+  const drop=()=>{if(them){them=null;waitText()}};
+  const again=(f,ms)=>{clearTimeout(timer);timer=setTimeout(()=>{if(!closed)f()},ms)};
+  function use(c){const old=conn;conn=c;if(old&&old!==c){drop();try{old.close()}catch(e){}}
+    c.on('open',()=>{if(conn===c){tries=0;clearTimeout(timer);status='';send()}});
+    c.on('data',d=>{if(conn!==c||!d||typeof d!=='object'||Array.isArray(d))return;const first=!them;them=d;heard=performance.now();if(first)waitText();pair()});
+    c.on('error',()=>{});
+    c.on('close',()=>{if(conn!==c||closed)return;conn=null;drop();if(!host)again(dial,1500)})}
+  function dial(){if(closed||host||conn&&conn.open)return;if(!peer||peer.destroyed)return start();if(peer.disconnected)peer.reconnect();
+    if(!peer.open)return again(dial,1500);
+    if(++tries>3)setStatus('なかなかつながりません。相方がゲーム画面を開いたままか確認してください。それでもだめなら、どちらかがWi-Fiに切り替えるとつながることがあります。');
+    use(peer.connect(id,{serialization:'json',reliable:true}));again(dial,9000)}
+  function start(){if(closed)return;if(peer&&!peer.destroyed)peer.destroy();
+    const p=peer=host?new Peer(id,PEER_OPTS):new Peer(PEER_OPTS);
+    p.on('open',()=>{if(p!==peer)return;if(host)setStatus('');else dial()});
+    if(host)p.on('connection',use);else p.on('connection',c=>c.close());
+    p.on('disconnected',()=>{if(p===peer&&!closed)setTimeout(()=>{if(p===peer&&!closed&&!p.destroyed&&p.disconnected)p.reconnect()},1500)});
+    p.on('error',e=>{if(p!==peer||closed)return;
+      if(e.type==='peer-unavailable'){setStatus('部屋がまだ開いていません。相方の画面が開いているか確認してください。自動でつなぎ直します。');again(dial,3000)}
+      else if(e.type==='browser-incompatible')setStatus('このブラウザでは遊べません。SafariかChromeで開いてください。');
+      else if(e.type!=='webrtc'){if(!(conn&&conn.open)){setStatus('中継サービスにつながりません。自動でやり直しています。');again(start,3000)}}})}
+  const beat=setInterval(()=>{send();if(them&&performance.now()-heard>8000)drop()},1000);
+  const wake=()=>{if(document.hidden||closed)return;heard=performance.now();if(peer&&!peer.destroyed&&peer.disconnected)peer.reconnect();else if(!peer||peer.destroyed)start();if(!host&&!(conn&&conn.open))dial()};
+  document.addEventListener('visibilitychange',wake);
+  if(typeof Peer==='undefined')setTimeout(()=>setStatus('通信の部品を読み込めませんでした。ページを読み込み直してください。'));else start();
+  return{host,code,peers:list,linked:()=>!!them,
+    presence:async o=>{mine={...mine};for(const k in o)if(o[k]===null)delete mine[k];else mine[k]=o[k];send()},
+    close(){closed=true;clearInterval(beat);clearTimeout(timer);document.removeEventListener('visibilitychange',wake);if(peer)peer.destroy()}}}
+function label(){$('remote').textContent=joinCode?'お盆の反対側を持つ':'部屋を作る'}
+label();addEventListener('hashchange',()=>{const c=codeOf(location.hash);if(c!==joinCode){leave();joinCode=c;label()}});
+$('link').onclick=e=>e.currentTarget.select();
+$('copylink').onclick=async()=>{const b=$('copylink');try{await navigator.clipboard.writeText($('link').value);b.textContent='コピーしました'}catch(e){$('link').select();b.textContent='長押しでコピーしてください'}setTimeout(()=>b.textContent='リンクをコピー',2500)};
+if(!navigator.share)$('share').hidden=true;
+$('share').onclick=()=>navigator.share({title:'ふたりで豆腐',text:'お盆の反対側を持ってください',url:$('link').value}).catch(()=>{});
+}
+</script></body></html>
